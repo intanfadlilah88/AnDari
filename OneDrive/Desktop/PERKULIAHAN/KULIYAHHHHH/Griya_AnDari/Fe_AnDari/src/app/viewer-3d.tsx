@@ -1051,6 +1051,27 @@ function Viewer3DContent({ data }: { data?: string }) {
                     roofType === type && styles.roofChoiceSelected,
                   ]}
                   onPress={() => {
+                    // CEK APAKAH ADA DINDING MIRING
+                    const hasSlantedWalls = editablePlan?.walls.some(
+                      (wall) => wall.topProfile && wall.topProfile.length > 0
+                    );
+
+                    // LOGIKA PERINGATAN
+                    if (hasSlantedWalls) {
+                      if (type === "datar") {
+                        Alert.alert(
+                          "Atap Tidak Didukung",
+                          "Dinding Anda sudah diatur miring secara manual. Model atap datar tidak cocok untuk dinding miring. Silakan gunakan model atap lain atau ratakan kembali tinggi dinding Anda."
+                        );
+                        return;
+                      } else if (type !== "miring") {
+                        Alert.alert(
+                          "Perhatian Bentuk Atap",
+                          `Anda memilih ${label} tetapi dinding Anda memiliki kemiringan manual. Pastikan bentuk atap ini menutupi dinding Anda dengan baik. Jika tidak, gunakan opsi 'Atap Miring'.`
+                        );
+                      }
+                    }
+
                     setRoofType(type);
                     setRoofDropdownOpen(false);
                   }}
@@ -1160,15 +1181,6 @@ function Viewer3DContent({ data }: { data?: string }) {
         <View style={styles.actions}>
           <TouchableOpacity
             accessibilityRole="button"
-            style={[styles.primaryActionButton, { backgroundColor: "#334155", flex: 1 }]}
-            onPress={() => setViewModePopupVisible(true)}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.primaryActionText}>🎬 Mode Tampilan</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            accessibilityRole="button"
             style={[styles.primaryActionButton, { flex: 1 }]}
             onPress={() =>
               router.push({
@@ -1201,33 +1213,6 @@ function Viewer3DContent({ data }: { data?: string }) {
           activeOpacity={1}
           onPress={() => setViewModePopupVisible(false)}
         >
-          <View style={styles.viewModePopup}>
-            <Text style={styles.viewModeTitle}>Pilih Mode Tampilan</Text>
-
-            <TouchableOpacity
-              style={styles.viewModeItem}
-              onPress={() => {
-                setViewModePopupVisible(false);
-                setIsFirstPerson(false);
-                setIsFlyover(true);
-              }}
-            >
-              <Text style={styles.viewModeIcon}>🎥</Text>
-              <Text style={styles.viewModeLabel}>Flyover</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.viewModeItem}
-              onPress={() => {
-                setViewModePopupVisible(false);
-                setIsFlyover(false);
-                setIsFirstPerson(true);
-              }}
-            >
-              <Text style={styles.viewModeIcon}>👁️</Text>
-              <Text style={styles.viewModeLabel}>First person</Text>
-            </TouchableOpacity>
-          </View>
         </TouchableOpacity>
       </Modal>
     </SafeAreaView>
@@ -1684,4 +1669,4 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#0F172A",
   },
-});
+}); // viewer3d yg lama
