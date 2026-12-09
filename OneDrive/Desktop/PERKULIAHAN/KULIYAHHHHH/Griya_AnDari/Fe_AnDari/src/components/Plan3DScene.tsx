@@ -8,6 +8,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  Dimensions,
 } from "react-native";
 import Svg, {
   Defs,
@@ -22,6 +23,7 @@ import Svg, {
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
+import * as FileSystem from "expo-file-system";
 
 type DoorType = "swing" | "sliding" | "double_swing";
 type WindowType = "casement" | "sliding" | "awning" | "fixed" | "jalousie";
@@ -63,14 +65,15 @@ type Wall3D = {
 
 type WallTopPoint = { position: number; height: number };
 
-export type RoofType = "pelana" | "limas" | "joglo" | "datar" | "mansard";
+export type RoofType = "pelana" | "limas" | "joglo" | "datar" | "mansard" | "miring";
 
 export const ROOF_OPTIONS: { type: RoofType; label: string; shortLabel: string }[] = [
-  { type: "pelana", label: "Atap pelana (gable)", shortLabel: "Pelana" },
-  { type: "limas", label: "Atap limas (pyramid)", shortLabel: "Limas" },
-  { type: "joglo", label: "Atap joglo", shortLabel: "Joglo" },
-  { type: "datar", label: "Atap datar", shortLabel: "Datar" },
-  { type: "mansard", label: "Atap mansard", shortLabel: "Mansard" },
+  { type: "pelana", label: "Atap Pelana (Gable)", shortLabel: "Pelana" },
+  { type: "limas", label: "Atap Limas (Pyramid)", shortLabel: "Limas" },
+  { type: "joglo", label: "Atap Joglo", shortLabel: "Joglo" },
+  { type: "datar", label: "Atap Datar", shortLabel: "Datar" },
+  { type: "mansard", label: "Atap Mansard", shortLabel: "Mansard" },
+  { type: "miring", label: "Atap Miring (Dinding Ikut Miring)", shortLabel: "Miring" },
 ];
 
 const isRoofType = (value: unknown): value is RoofType =>
@@ -630,7 +633,7 @@ const buildFaces = (
   const wallSegments: WallSegment[] = [];
 
   for (const room of plan.rooms) {
-    const color = darker(room.color, -0.06);
+    const color = "#D2A679";
     const roomCorners: Point3D[] = [
       { x: room.x, y: 0.025, z: room.z },
       { x: room.x + room.length, y: 0.025, z: room.z },
@@ -1196,7 +1199,7 @@ const buildFaces = (
     }
   }
 
-  if (showRoof) {
+    if (showRoof) {
     const bounds = getFootprintBounds(plan);
     if (!bounds) return faces;
     const minX = bounds.minX - ROOF_OVERHANG;
@@ -1205,13 +1208,24 @@ const buildFaces = (
     const maxZ = bounds.maxZ + ROOF_OVERHANG;
 
     if (maxX - minX > 0.5 && maxZ - minZ > 0.5) {
+      
+      // 1. CARI TAHU TINGGI MAKSIMAL DINDING (Agar atap tidak menembus dinding miring)
+      let maxWallHeight = plan.wallHeight;
+      for (const wall of plan.walls) {
+        if (wall.topProfile) {
+          for (const point of wall.topProfile) {
+            if (point.height > maxWallHeight) maxWallHeight = point.height;
+          }
+        }
+      }
+
       const addHipRoof = (
         x1: number,
         x2: number,
         z1: number,
         z2: number,
         rise: number,
-        baseY = plan.wallHeight,
+        baseY = maxWallHeight, // Gunakan tinggi maksimal
       ) => {
         const spanX = x2 - x1;
         const spanZ = z2 - z1;
@@ -1299,8 +1313,35 @@ const buildFaces = (
         }
       };
 
-      if (plan.roofType === "datar") {
-        const roofY = plan.wallHeight + 0.08;
+      // --- 2. LOGIKA PEMILIHAN ATAP ---
+      if (plan.roofType === "miring") {
+        // Atap pelana yang menyesuaikan tinggi dinding miring
+        const ridgeZ = (minZ + maxZ) / 2;
+        const ridgeY = maxWallHeight + ROOF_RISE;
+        faces.push(
+          {
+            points: [
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: ridgeY, z: ridgeZ },
+              { x: minX, y: ridgeY, z: ridgeZ },
+            ],
+            color: "url(#roofTiles)",
+          },
+          {
+            points: [
+              { x: minX, y: ridgeY, z: ridgeZ },
+              { x: maxX, y: ridgeY, z: ridgeZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
+            ],
+            color: "url(#roofTiles)",
+          },
+        );
+      } 
+      else if (plan.roofType === "datar") {
+        // Atap datar selalu diletakkan di atas dinding tertinggi
+        const roofY = maxWallHeight + 0.08;
         faces.push({
           points: [
             { x: minX, y: roofY, z: minZ },
@@ -1310,12 +1351,13 @@ const buildFaces = (
           ],
           color: "url(#roofTiles)",
         });
-      } else if (plan.roofType === "joglo") {
+      }
+      else if (plan.roofType === "joglo") {
         const spanX = maxX - minX;
         const spanZ = maxZ - minZ;
         const insetX = spanX * 0.22;
         const insetZ = spanZ * 0.22;
-        const shoulderY = plan.wallHeight + ROOF_RISE * 0.58;
+        const shoulderY = maxWallHeight + ROOF_RISE * 0.58;
         const inner = {
           minX: minX + insetX,
           maxX: maxX - insetX,
@@ -1325,8 +1367,8 @@ const buildFaces = (
         faces.push(
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
               { x: inner.maxX, y: shoulderY, z: inner.minZ },
               { x: inner.minX, y: shoulderY, z: inner.minZ },
             ],
@@ -1334,8 +1376,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
               { x: inner.maxX, y: shoulderY, z: inner.maxZ },
               { x: inner.maxX, y: shoulderY, z: inner.minZ },
             ],
@@ -1343,8 +1385,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
               { x: inner.minX, y: shoulderY, z: inner.maxZ },
               { x: inner.maxX, y: shoulderY, z: inner.maxZ },
             ],
@@ -1352,8 +1394,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: minZ },
               { x: inner.minX, y: shoulderY, z: inner.minZ },
               { x: inner.minX, y: shoulderY, z: inner.maxZ },
             ],
@@ -1371,7 +1413,7 @@ const buildFaces = (
       } else if (plan.roofType === "mansard") {
         const insetX = Math.min((maxX - minX) * 0.22, 0.75);
         const insetZ = Math.min((maxZ - minZ) * 0.22, 0.75);
-        const lowerY = plan.wallHeight + ROOF_RISE * 0.62;
+        const lowerY = maxWallHeight + ROOF_RISE * 0.62;
         const inner = {
           minX: minX + insetX,
           maxX: maxX - insetX,
@@ -1381,8 +1423,8 @@ const buildFaces = (
         faces.push(
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
               { x: inner.maxX, y: lowerY, z: inner.minZ },
               { x: inner.minX, y: lowerY, z: inner.minZ },
             ],
@@ -1390,8 +1432,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
               { x: inner.maxX, y: lowerY, z: inner.maxZ },
               { x: inner.maxX, y: lowerY, z: inner.minZ },
             ],
@@ -1399,8 +1441,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
               { x: inner.minX, y: lowerY, z: inner.maxZ },
               { x: inner.maxX, y: lowerY, z: inner.maxZ },
             ],
@@ -1408,8 +1450,8 @@ const buildFaces = (
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: minZ },
               { x: inner.minX, y: lowerY, z: inner.minZ },
               { x: inner.minX, y: lowerY, z: inner.maxZ },
             ],
@@ -1420,38 +1462,38 @@ const buildFaces = (
       } else if (plan.roofType === "limas") {
         const apex = {
           x: (minX + maxX) / 2,
-          y: plan.wallHeight + ROOF_RISE,
+          y: maxWallHeight + ROOF_RISE,
           z: (minZ + maxZ) / 2,
         };
         faces.push(
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
               apex,
             ],
             color: "url(#roofTiles)",
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
               apex,
             ],
             color: "url(#roofTiles)",
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
               apex,
             ],
             color: "url(#roofTiles)",
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: minZ },
               apex,
             ],
             color: "url(#roofTiles)",
@@ -1459,12 +1501,12 @@ const buildFaces = (
         );
       } else if (maxX - minX >= maxZ - minZ) {
         const ridgeZ = (minZ + maxZ) / 2;
-        const ridgeY = plan.wallHeight + ROOF_RISE;
+        const ridgeY = maxWallHeight + ROOF_RISE;
         faces.push(
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
               { x: maxX, y: ridgeY, z: ridgeZ },
               { x: minX, y: ridgeY, z: ridgeZ },
             ],
@@ -1474,23 +1516,23 @@ const buildFaces = (
             points: [
               { x: minX, y: ridgeY, z: ridgeZ },
               { x: maxX, y: ridgeY, z: ridgeZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
             ],
             color: "url(#roofTiles)",
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
               { x: minX, y: ridgeY, z: ridgeZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
             ],
             color: "#475569",
           },
           {
             points: [
-              { x: maxX, y: plan.wallHeight, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
               { x: maxX, y: ridgeY, z: ridgeZ },
             ],
             color: "#334155",
@@ -1498,12 +1540,12 @@ const buildFaces = (
         );
       } else {
         const ridgeX = (minX + maxX) / 2;
-        const ridgeY = plan.wallHeight + ROOF_RISE;
+        const ridgeY = maxWallHeight + ROOF_RISE;
         faces.push(
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
-              { x: minX, y: plan.wallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
               { x: ridgeX, y: ridgeY, z: maxZ },
               { x: ridgeX, y: ridgeY, z: minZ },
             ],
@@ -1513,23 +1555,23 @@ const buildFaces = (
             points: [
               { x: ridgeX, y: ridgeY, z: minZ },
               { x: ridgeX, y: ridgeY, z: maxZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
             ],
             color: "url(#roofTiles)",
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: minZ },
+              { x: minX, y: maxWallHeight, z: minZ },
               { x: ridgeX, y: ridgeY, z: minZ },
-              { x: maxX, y: plan.wallHeight, z: minZ },
+              { x: maxX, y: maxWallHeight, z: minZ },
             ],
             color: "#475569",
           },
           {
             points: [
-              { x: minX, y: plan.wallHeight, z: maxZ },
-              { x: maxX, y: plan.wallHeight, z: maxZ },
+              { x: minX, y: maxWallHeight, z: maxZ },
+              { x: maxX, y: maxWallHeight, z: maxZ },
               { x: ridgeX, y: ridgeY, z: maxZ },
             ],
             color: "#334155",
@@ -1654,8 +1696,8 @@ export const renderPlan3DViews = (plan: Plan3D) => {
           <linearGradient id="groundSurface" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDE5D8"/><stop offset="1" stop-color="#C8D3C4"/></linearGradient>
           <pattern id="roofTiles" width="32" height="18" patternUnits="userSpaceOnUse"><rect width="32" height="18" fill="#A64B34"/><path d="M0 1H32 M0 9H32 M0 17H32 M8 1V9 M24 9V17" fill="none" stroke="#D18368" stroke-width="1"/><path d="M0 2H32 M0 10H32" fill="none" stroke="#753321" stroke-width="0.7"/></pattern>
           <linearGradient id="doorWood" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#75421F"/><stop offset="0.45" stop-color="#A45E2B"/><stop offset="1" stop-color="#6B3B1D"/></linearGradient>
-          <linearGradient id="windowGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B9C9C6" stop-opacity="0.9"/><stop offset="0.55" stop-color="#667C78" stop-opacity="0.9"/><stop offset="1" stop-color="#354C49" stop-opacity="0.96"/></linearGradient>
-          <linearGradient id="windowFrame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#292929"/><stop offset="0.5" stop-color="#111111"/><stop offset="1" stop-color="#050505"/></linearGradient>
+          <linearGradient id="windowGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#334155" stop-opacity="0.85"/><stop offset="0.5" stop-color="#1E293B" stop-opacity="0.90"/><stop offset="1" stop-color="#0F172A" stop-opacity="0.95"/></linearGradient>
+          <linearGradient id="windowFrame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111111"/><stop offset="1" stop-color="#000000"/></linearGradient>
         </defs>
         <rect width="${width}" height="${height}" fill="url(#sceneBackground)"/>
         ${svgFaces}
@@ -1669,7 +1711,7 @@ const sanitizeSvgForPrint = (svg: string): string =>
   svg
     .replace(/fill="url\(#roofTiles\)"/g, 'fill="#A64B34"')
     .replace(/fill="url\(#doorWood\)"/g, 'fill="#8B5A2B"')
-    .replace(/fill="url\(#windowGlass\)"/g, 'fill="#B9C9C6"')
+    .replace(/fill="url\(#windowGlass\)"/g, 'fill="#334155"')
     .replace(/fill="url\(#windowFrame\)"/g, 'fill="#111111"')
     .replace(/fill="url\(#sceneBackground\)"/g, 'fill="#F8FAFC"')
     .replace(/fill="url\(#groundSurface\)"/g, 'fill="#DDE5D8"')
@@ -1753,12 +1795,23 @@ export const exportPlanToPdf = async (plan: Plan3D): Promise<void> => {
     return;
   }
   const { uri } = await Print.printToFileAsync({ html });
+  
+  const fileName = `denah-3d-${Date.now()}.pdf`;
+  const newUri = `${FileSystem.documentDirectory}${fileName}`;
+  
+  await FileSystem.copyAsync({
+    from: uri,
+    to: newUri,
+  });
+  
   if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(uri, {
+    await Sharing.shareAsync(newUri, {
       mimeType: "application/pdf",
       dialogTitle: "Simpan / Bagikan PDF Denah 3D",
       UTI: "com.adobe.pdf",
     });
+  } else {
+    Alert.alert("Tidak dapat membagikan", "Fitur berbagi tidak tersedia di perangkat ini.");
   }
 };
 
@@ -2385,14 +2438,7 @@ export function Plan3DScene({
             Ukuran: {showDimensions ? "On" : "Off"}
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.control, isFlyover && styles.activeControl]}
-          onPress={onToggleFlyover}
-        >
-          <Text style={[styles.resetText, isFlyover && styles.activeControlText]}>
-            🎥 {isFlyover ? "Flyover: On" : "Flyover"}
-          </Text>
-        </TouchableOpacity>
+      
         <TouchableOpacity
           style={[styles.control, isFirstPerson && styles.activeControl]}
           onPress={onToggleFirstPerson}
@@ -2437,14 +2483,13 @@ export function Plan3DScene({
                 <Stop offset="1" stopColor="#6B3B1D" />
               </LinearGradient>
               <LinearGradient id="windowGlass" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#DDF6FF" stopOpacity="0.18" />
-                <Stop offset="0.5" stopColor="#B9E5F5" stopOpacity="0.12" />
-                <Stop offset="1" stopColor="#8CCDE5" stopOpacity="0.20" />
+                <Stop offset="0" stopColor="#334155" stopOpacity="0.50" />
+                <Stop offset="0.5" stopColor="#1E293B" stopOpacity="0.60" />
+                <Stop offset="1" stopColor="#0F172A" stopOpacity="0.65" />
               </LinearGradient>
-              <LinearGradient id="windowFrame" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#292929" />
-                <Stop offset="0.5" stopColor="#111111" />
-                <Stop offset="1" stopColor="#050505" />
+            <LinearGradient id="windowFrame" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#111111" />
+                <Stop offset="1" stopColor="#000000" />
               </LinearGradient>
             </Defs>
 
@@ -2799,43 +2844,50 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  fpButtonText: { color: "#FFFFFF", fontSize: 18, fontWeight: "700" },
+  fpButtonText: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "700",
+  },
   fpWalkPad: {
     position: "absolute",
-    bottom: 90,
+    bottom: 20,
     left: 16,
-    gap: 6,
+    gap: 8,
     zIndex: 20,
   },
   fpWalkButton: {
-    minWidth: 80,
-    paddingVertical: 12,
     paddingHorizontal: 16,
-    borderRadius: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
     backgroundColor: "rgba(15, 23, 42, 0.75)",
     alignItems: "center",
     justifyContent: "center",
   },
-  fpWalkButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+  fpWalkButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
   interactButton: {
     position: "absolute",
-    bottom: 160,
+    bottom: 30,
     alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 12,
+    backgroundColor: "#EA580C",
     paddingHorizontal: 20,
-    borderRadius: 30,
-    backgroundColor: "rgba(234, 88, 12, 0.95)",
+    paddingVertical: 12,
+    borderRadius: 24,
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    zIndex: 30,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
-    shadowRadius: 8,
+    shadowRadius: 5,
     elevation: 6,
-    zIndex: 30,
   },
-  interactIcon: { fontSize: 22 },
+  interactIcon: { fontSize: 20 },
   interactLabel: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
-  interactDistance: { color: "rgba(255,255,255,0.7)", fontSize: 11 },
+  interactDistance: { color: "#FFEDD5", fontSize: 12, fontWeight: "600" },
 });
